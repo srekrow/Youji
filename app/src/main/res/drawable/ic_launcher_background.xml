@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- System-blue gradient, the same accent used for interactive elements in the app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="8"
+                android:startY="8"
+                android:endX="100"
+                android:endY="100">
+                <item android:offset="0" android:color="#FF2F9CFF" />
+                <item android:offset="0.55" android:color="#FF0A7CFF" />
+                <item android:offset="1" android:color="#FF0047C7" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

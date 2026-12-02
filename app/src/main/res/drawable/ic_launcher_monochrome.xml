@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13 themed icon: a single-colour silhouette the system tints. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.45"
+        android:pathData="M42,26h24a6,6 0 0 1 6,6v24a6,6 0 0 1 -6,6h-24a6,6 0 0 1 -6,-6v-24a6,6 0 0 1 6,-6z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,38h44a6,6 0 0 1 6,6v22a6,6 0 0 1 -6,6h-44a6,6 0 0 1 -6,-6v-22a6,6 0 0 1 6,-6z" />
+</vector>

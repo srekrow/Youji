@@ -1,0 +1,19 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild
+.cxx
+local.properties
+*.hprof
+/keystore/
+
+# build / diagnostic logs (never commit build output)
+*.log
+/dist/
+
+# Kotlin/Gradle local caches (the Android SDK gets mirrored here by the build)
+.kotlin/

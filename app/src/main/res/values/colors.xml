@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Matches the grouped background of the light scheme, so the launch frame does not flash. -->
+    <color name="window_background">#FFF2F2F7</color>
+    <color name="ic_launcher_background">#FF0A7CFF</color>
+</resources>

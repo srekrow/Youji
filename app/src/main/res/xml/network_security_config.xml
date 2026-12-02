@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Mail servers use TLS on 993/465/587. Cleartext is only allowed for
+         self-hosted / LAN WebDAV or IMAP endpoints the user configures explicitly. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
