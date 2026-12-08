@@ -44,6 +44,11 @@ export ANDROID_HOME=/path/to/android-sdk
 可用 `-PMAILHUB_STORE_FILE=...` 或 `~/.gradle/gradle.properties` 覆盖，避免把真实口令写进仓库。
 `keystore/` 已在 `.gitignore` 中，**不会**被提交。
 
+**签名是可选的**：`signingConfigs.release` 只在 `MAILHUB_STORE_FILE` 指向的文件存在时才被挂到
+`release` 上，否则 `assembleRelease` 产出 `app-release-unsigned.apk`。这样新克隆的仓库、没有密钥的
+CI 与贡献者都能编译，不会因为缺 keystore 直接失败。判断逻辑在 `app/build.gradle.kts` 的
+`val releaseKeystore = rootProject.file(...)` 处。
+
 ---
 
 ## 3. 常用命令
@@ -56,7 +61,7 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew :app:assembleDebug
 # → app/build/outputs/apk/debug/app-debug.apk
 
-# Release 包（用上面配置的 keystore 签名）
+# Release 包（keystore 存在才签名，否则产出 unsigned）
 ./gradlew :app:assembleRelease
 # → app/build/outputs/apk/release/app-release.apk
 
@@ -85,13 +90,18 @@ android {
         applicationId = "com.mailhub.app"   // 冻结，不得修改
         minSdk = 26                          // Android 8.0
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.7.0"
+        versionCode = 12
+        versionName = "1.8.0"
         resourceConfigurations += listOf("zh", "en")
     }
     buildTypes {
         debug   { applicationIdSuffix = ".debug"; versionNameSuffix = "-debug" }
-        release { isMinifyEnabled = false; isShrinkResources = false; signingConfig = … }
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            // 仅当 keystore 存在时挂载，否则产出未签名 APK
+            signingConfig = if (releaseKeystore.exists()) signingConfigs.getByName("release") else null
+        }
     }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
@@ -166,3 +176,49 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | `Unresolved reference: R` | 资源编译失败被隐藏 | 先跑 `:app:processDebugResources` 看真实错误 |
 | Room 报 `Cannot find setter` / 迁移校验失败 | 实体改了但没改迁移 | 见 [VERSIONING.md](VERSIONING.md) 第 3 节 |
 | 依赖下载卡住 | 网络无法访问 `google()` / `mavenCentral()` | 配镜像或代理；已有缓存时加 `--offline` |
+
+---
+
+## 8. GitHub Actions（默认构建通道）
+
+`.github/workflows/android.yml` 是仓库的常规编译通道：**本机不再需要为「能不能编译」跑 Gradle**，
+只有写代码时想快速验证才在本机 `compileDebugKotlin`。
+
+### 8.1 两个 job
+
+| job | 触发 | 步骤 | 产出 |
+|---|---|---|---|
+| `build` | 推送到 `main`、任何 PR、手动 `workflow_dispatch` | checkout → JDK 17（temurin）→ `gradle/actions/setup-gradle` → 检查 `platforms;android-34` → `compileDebugKotlin` + `compileReleaseKotlin` → `assembleDebug` | Artifact `Youji-<版本>-debug`，保留 30 天 |
+| `release` | 推送 `v*` 标签（`needs: build`） | 同上 + 还原本地 keystore → `assembleRelease` → `apksigner verify` + `aapt2 dump badging` → `gh release create/upload` | GitHub Release 附件：release APK、debug APK、`SHA256SUMS.txt` |
+
+- 两个 job 都跑在 `ubuntu-latest`，`timeout-minutes: 45`；同一分支的重复触发由 `concurrency` 取消旧运行。
+- 版本号不写在 workflow 里：`build` 用一个 `grep` 从 `app/build.gradle.kts` 读出 `versionName`，
+  避免两处维护。
+- 发布说明不写在 workflow 里：`python3 scripts/changelog_section.py <版本>` 从
+  [CHANGELOG.md](CHANGELOG.md) 抽取对应段落，标题与标签由这段文字决定。版本号在 CHANGELOG 里
+  找不到时脚本退出码为 1，job 直接失败，不会发出空说明的 Release。
+
+### 8.2 需要一次性配置的 Secrets
+
+`release` job 需要 4 个仓库 Secret（Settings → Secrets and variables → Actions）：
+
+| Secret | 内容 | 怎么生成 |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore 的 base64 | `base64 -w0 keystore/mailhub-release.jks`（macOS 用 `base64 -i`） |
+| `ANDROID_KEYSTORE_PASSWORD` | store 口令 | 与 keystore 一致 |
+| `ANDROID_KEY_ALIAS` | key 别名 | 默认 `mailhub` |
+| `ANDROID_KEY_PASSWORD` | key 口令 | 与 keystore 一致 |
+
+缺 `ANDROID_KEYSTORE_BASE64` 时 `release` job 会以 `::error::` 明确失败，而不是发一个装不上的包。
+`GITHUB_TOKEN` 由 Actions 自动注入，无需配置；job 已声明 `permissions: contents: write` 才能建 Release。
+
+### 8.3 看失败原因
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| `Secret ANDROID_KEYSTORE_BASE64 is not set` | 未配 Secrets | 按 8.2 配齐 |
+| `Keystore was tampered with, or password was incorrect` | base64 被换行截断，或口令不对 | 重新生成 base64（不要带换行），核对口令 |
+| `Failed to find platform android-34` | runner 镜像未预装该 platform，`sdkmanager` 那步也没跑 | 检查「Ensure Android SDK packages」步骤日志 |
+| `docs/CHANGELOG.md has no section for X` | 标签版本与 CHANGELOG 标题不一致 | 补 CHANGELOG 条目或改标签 |
+| `gh: Not Found (HTTP 404)` | token 权限不足或仓库改名 | 确认 `permissions: contents: write` |
+| 构建超时（45 分钟） | Gradle 缓存未命中且依赖下载慢 | 确认 `gradle/actions/setup-gradle` 步骤成功；必要时提高 `timeout-minutes` |

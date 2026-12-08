@@ -37,6 +37,19 @@ interface AttachmentDao {
     @Query("SELECT * FROM attachments WHERE accountId = :accountId AND folderPath = :folderPath")
     suspend fun getAllForFolder(accountId: String, folderPath: String): List<AttachmentEntity>
 
+    /** Attachments of the given message UIDs only — what a sync is about to upsert. */
+    @Query(
+        """
+        SELECT * FROM attachments
+        WHERE accountId = :accountId AND folderPath = :folderPath AND uid IN (:uids)
+        """
+    )
+    suspend fun getForFolderUids(
+        accountId: String,
+        folderPath: String,
+        uids: List<Long>
+    ): List<AttachmentEntity>
+
     @Query("SELECT * FROM attachments WHERE localPath IS NOT NULL")
     suspend fun cachedFiles(): List<AttachmentEntity>
 

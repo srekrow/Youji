@@ -97,6 +97,14 @@ data class FolderSyncRequest(
     /** UIDs already cached locally — the reference set for detecting server-side deletions. */
     val knownUids: List<Long> = emptyList(),
     /**
+     * Local UIDs whose body is already on disk.
+     *
+     * Body prefetch used to re-download and re-parse the newest N messages on every sync, even
+     * when nothing had arrived. The list lets the fetcher fill gaps only; the resulting cache
+     * state is identical (every one of the newest N still ends up with a body).
+     */
+    val cachedBodyUids: Set<Long> = emptySet(),
+    /**
      * Ignore the UID watermark and re-read the newest [limit] messages.
      *
      * Used to self-heal a folder whose local cache ended up empty while the server still holds

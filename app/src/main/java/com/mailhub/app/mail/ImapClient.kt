@@ -284,13 +284,32 @@ class ImapClient {
                 add(FetchProfile.Item.FLAGS)
                 add(UIDFolder.FetchProfileItem.UID)
             }
-            runCatching { folder.fetch(selected.toTypedArray(), baseProfile) }
             val envelopeProfile = FetchProfile().apply {
                 add(FetchProfile.Item.ENVELOPE)
                 add(FetchProfile.Item.SIZE)
                 add(FetchProfile.Item.CONTENT_INFO)
             }
-            runCatching { folder.fetch(selected.toTypedArray(), envelopeProfile) }
+            // One FETCH instead of two. JavaMail turns each FetchProfile into exactly one
+            // `UID FETCH` command, so asking for flags and envelope separately doubled the round
+            // trips per folder for no benefit. A server that rejects the combined item set falls
+            // back to the split pair, which is the previous behaviour.
+            val mergedProfile = FetchProfile().apply {
+                add(FetchProfile.Item.FLAGS)
+                add(UIDFolder.FetchProfileItem.UID)
+                add(FetchProfile.Item.ENVELOPE)
+                add(FetchProfile.Item.SIZE)
+                add(FetchProfile.Item.CONTENT_INFO)
+            }
+            val merged = runCatching { folder.fetch(selected.toTypedArray(), mergedProfile) }
+            if (merged.isFailure) {
+                DiagLog.d(
+                    "Imap",
+                    "merged fetch rejected path=${request.path}, falling back to split: " +
+                        "${merged.exceptionOrNull()?.javaClass?.simpleName}"
+                )
+                runCatching { folder.fetch(selected.toTypedArray(), baseProfile) }
+                runCatching { folder.fetch(selected.toTypedArray(), envelopeProfile) }
+            }
 
             val headers = mutableListOf<RemoteHeader>()
             var highestUid = request.lastUid
@@ -350,10 +369,15 @@ class ImapClient {
 
             val prefetched = mutableMapOf<Long, LoadedMessage>()
             if (request.prefetchBodies > 0) {
-                val tail = selected.takeLast(request.prefetchBodies)
-                tail.forEach { msg ->
+                // Fill gaps only. Re-downloading and re-parsing the newest N bodies on every sync
+                // was the largest fixed cost of a quiet mailbox: nothing had changed, yet each
+                // run pulled them again. Messages already cached are skipped, so the end state of
+                // the cache is unchanged.
+                val tail = selected.takeLast(request.prefetchBodies).mapNotNull { msg ->
                     val uid = runCatching { (folder as UIDFolder).getUID(msg) }.getOrDefault(-1L)
-                    if (uid <= 0) return@forEach
+                    if (uid <= 0 || uid in request.cachedBodyUids) null else uid to msg
+                }
+                tail.forEach { (uid, msg) ->
                     if (prefetched.containsKey(uid)) return@forEach
                     runCatching {
                         val parsed = MessageBodyParser().parse(msg)
@@ -433,9 +457,10 @@ class ImapClient {
     /**
      * Cached UIDs inside [known] that the server no longer has, restricted to a scan window.
      *
-     * `getMessagesByUID(min, max)` is backed by a single UID FETCH, but it still materialises a
-     * stub per existing message; a mailbox with a huge UID gap would be expensive on a phone,
-     * so such folders are simply left to age out instead of scanning them.
+     * The probe is one `UID FETCH <set> (UID)` for the ~80 UIDs we actually hold. The span guard
+     * stays: on a folder whose UIDs are sparse enough that the cached window covers more than
+     * [DELETE_SCAN_SPAN] numbers, deletion detection is skipped and the rows simply age out —
+     * changing that would start deleting local rows in folders the app has always left alone.
      *
      * Every candidate is then re-checked one by one with `getMessageByUID`. A batch that came
      * back short (server truncated the FETCH, a stub without a UID) would otherwise look like
@@ -445,8 +470,11 @@ class ImapClient {
     private fun detectRemoved(folder: IMAPFolder, known: List<Long>, highest: Long): List<Long> {
         val min = known.min()
         if (highest < min || highest - min > DELETE_SCAN_SPAN) return emptyList()
+        // A UID *set* FETCH asks for exactly the rows we hold. The previous version asked for the
+        // whole [min, highest] range and materialised a stub per message, so a 3000-mail folder
+        // produced a multi-hundred-KB response on every sync — per folder, every 15 minutes.
         val existing = runCatching {
-            (folder as UIDFolder).getMessagesByUID(min, highest)
+            (folder as UIDFolder).getMessagesByUID(known.distinct().toLongArray())
                 .mapNotNull { msg -> runCatching { folder.getUID(msg) }.getOrNull() }
                 .filter { it > 0 }
                 .toHashSet()

@@ -12,7 +12,11 @@
 ```bash
 ./gradlew :app:compileDebugKotlin        # 最快，约 1–2 分钟
 ./gradlew :app:assembleDebug             # 需要装包时
+python scripts/verify_sync_queries.py    # 改了同步查询/正文缓存时必须跑
 ```
+
+CI（`.github/workflows/android.yml`）会在每次推送时跑同样的编译，所以本地这一步只在「想立刻知道
+有没有语法错误」时用；代码推上去后以 Actions 的绿灯为准。
 
 通过标准：`BUILD SUCCESSFUL`，且输出里没有 `e:` 开头的编译错误。
 `w:` 警告允许存在（未使用的 import 等），但新增警告应尽量清掉。
@@ -26,12 +30,12 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/releas
   | grep -E "^package|application-label:|sdkVersion|targetSdkVersion"
 ```
 
-期望值（1.7.0）：
+期望值（1.8.0）：
 
 | 项 | 期望 |
 |---|---|
-| `versionCode` | `11` |
-| `versionName` | `1.7.0` |
+| `versionCode` | `12` |
+| `versionName` | `1.8.0` |
 | `application-label` | `邮集` |
 | `sdkVersion` | `26` |
 | `targetSdkVersion` | `34` |
@@ -160,3 +164,51 @@ grep -n "app_name" app/src/main/res/values/strings.xml
 3. 需要 Context 的部分（Room 迁移、DataStore）用 Robolectric；迁移测试至少覆盖
    1→2→3→4 连续升级不丢数据。
 4. 有测试后，把它接进 [RELEASING.md](RELEASING.md) 的发布前检查，替代第 1、2 节的手工步骤。
+
+---
+
+## 7. 同步链路的定量验证（1.8.0 起）
+
+同步优化的收益在「协议往返数」和「本地扫描行数」上，这两个指标不需要真机也能测；真机上只验证
+「结果没变」。
+
+### 7.1 本地扫描量（可复现）
+
+```bash
+python scripts/verify_sync_queries.py            # 5000 封邮件、200 封窗口
+python scripts/verify_sync_queries.py 20000 200  # 放大到 2 万封
+```
+
+脚本用同一套 SQL 建临时 SQLite（`accountId + folderPath + uid` 索引与 Room 一致），分别执行
+「整目录读正文快照」与「`uid IN (:uids)` 只读本次窗口」，然后断言两种写法在本次窗口上返回的 id 集合完全相同。
+
+实测（开发机，内存库，取 5 次最快值）：
+
+| 目录邮件数 | 整目录读 | 只读本次窗口 | 时间 |
+|---|---|---|---|
+| 5,000 | 5,000 行 / 3,906 KiB | 200 行 / 3,906 KiB | 14.3 ms → 4.3 ms |
+| 20,000 | 20,000 行 / 3,906 KiB | 200 行 / 3,906 KiB | 48.8 ms → 4.3 ms |
+
+字节数相同是因为正文都落在最新 200 封上；省下的是「多出来的 4,800 / 19,800 行的定位与解包」，
+这也是它随历史线性变慢、而新写法基本恒定的原因。真机闪存比内存库慢一个量级，绝对数值不可直接搬用。
+
+### 7.2 协议往返数（代码推导，非实测）
+
+| 步骤 | 1.7.0 | 1.8.0 |
+|---|---|---|
+| 每账号 TLS+LOGIN | 3 次（LIST / 批量 / flags 回填） | 1～2 次（回填目标为空时省掉） |
+| 每目录 FETCH | 3 次（UID / FLAGS / ENVELOPE） | 2 次（UID / 合并项），服务器拒绝时回落为 3 次 |
+| 每轮正文下载 | 最新 12 封，无论是否已缓存 | 只补缺口，无新邮件时为 0 |
+| 每目录删除核对 | `UID FETCH [min, highest]`，按目录规模物化 stub | `UID FETCH <80 个 UID>`，与目录规模无关 |
+| flags 回填写入 | 30 封 × 2 条 `UPDATE` | 0 条（无待回填）/ 至多 4 条 |
+
+验证方式：`DiagLog` 里 `Imap` 与 `Engine` 标签会打印 `sync <path>: server=… selected=… headers=… full=…`
+与 `merged fetch rejected …`，装一次包跑一轮同步即可核对是否走了预期分支。
+
+### 7.3 真机上只验「结果没变」
+
+1. 用 1.7.0 同步一次，记录某账号的：收件箱条数、未读数、文件夹计数、若干封的已读/星标状态。
+2. 覆盖安装 1.8.0，立刻同步一次，逐项比对：**必须完全一致**。
+3. 在网页端把一封已同步的旧邮件标为已读 → 回到 App 同步 → 该邮件应变已读（验证回填没被跳过）。
+4. 在网页端删除一封已同步的邮件 → 同步 → 该条应从列表消失（验证删除核对仍生效）。
+5. 断网同步 → 应报连接失败且不丢本地数据；恢复后同步正常。

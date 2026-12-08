@@ -14,19 +14,26 @@ android {
         applicationId = "com.mailhub.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "1.7.0"
+        versionCode = 12
+        versionName = "1.8.0"
         resourceConfigurations += listOf("zh", "en")
     }
 
+    // Signing material is never committed. CI and fresh clones still have to compile, so the
+    // config is only attached when the keystore file actually exists — otherwise `assembleRelease`
+    // produces an unsigned APK instead of failing on a missing keystore.
+    val releaseKeystore = rootProject.file(
+        (project.findProperty("MAILHUB_STORE_FILE") as String?) ?: "keystore/mailhub-release.jks"
+    )
+
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file(
-                (project.findProperty("MAILHUB_STORE_FILE") as String?) ?: "keystore/mailhub-release.jks"
-            )
-            storePassword = (project.findProperty("MAILHUB_STORE_PASSWORD") as String?) ?: "mailhub2026"
-            keyAlias = (project.findProperty("MAILHUB_KEY_ALIAS") as String?) ?: "mailhub"
-            keyPassword = (project.findProperty("MAILHUB_KEY_PASSWORD") as String?) ?: "mailhub2026"
+            if (releaseKeystore.exists()) {
+                storeFile = releaseKeystore
+                storePassword = (project.findProperty("MAILHUB_STORE_PASSWORD") as String?) ?: "mailhub2026"
+                keyAlias = (project.findProperty("MAILHUB_KEY_ALIAS") as String?) ?: "mailhub"
+                keyPassword = (project.findProperty("MAILHUB_KEY_PASSWORD") as String?) ?: "mailhub2026"
+            }
         }
     }
 
@@ -40,7 +47,7 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (releaseKeystore.exists()) signingConfigs.getByName("release") else null
         }
     }
 

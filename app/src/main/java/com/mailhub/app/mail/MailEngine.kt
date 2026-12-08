@@ -374,9 +374,18 @@ class MailEngine(
                 )
             }
 
-            // 4. reconcile read/flag state for every folder we just touched
-            runCatching { reconcileFlags(account, credential, batch.results.map { it.folder.path }) }
-                .onFailure { DiagLog.w("Engine", "flag reconcile skipped", it) }
+            // 4. reconcile read/flag state for messages this pass did not read (older ones)
+            val freshFlags = batch.results.associate { data ->
+                data.folder.path to data.headers.map { it.uid }.toSet()
+            }
+            runCatching {
+                reconcileFlags(
+                    account,
+                    credential,
+                    batch.results.map { it.folder.path },
+                    freshFlags
+                )
+            }.onFailure { DiagLog.w("Engine", "flag reconcile skipped", it) }
 
             if (batch.failures.isNotEmpty()) {
                 DiagLog.w(
@@ -472,7 +481,17 @@ class MailEngine(
                         unread = data.folder.unreadCount
                     )
                 }
-                runCatching { reconcileFlags(account, credential, batch.results.map { it.folder.path }) }
+                val freshFlags = batch.results.associate { data ->
+                    data.folder.path to data.headers.map { it.uid }.toSet()
+                }
+                runCatching {
+                    reconcileFlags(
+                        account,
+                        credential,
+                        batch.results.map { it.folder.path },
+                        freshFlags
+                    )
+                }
                 _syncState.value = SyncStatus(
                     isSyncing = false,
                     label = "同步完成",
@@ -507,13 +526,17 @@ class MailEngine(
             else -> minOf(prefs.syncMessageLimit, 60)
         }
         // The local window doubles as the reference set for "was this deleted on the server".
-        val known = if (folder.lastUid > 0) {
+        // One read serves both that and the "which bodies are already cached" answer, instead of
+        // touching the table twice per folder per sync.
+        val recent = if (folder.lastUid > 0) {
             runCatching {
-                messageDao.recentMessages(accountId, folder.path, DELETE_CHECK_LIMIT).map { it.uid }
+                messageDao.recentMessages(accountId, folder.path, DELETE_CHECK_LIMIT)
             }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
+        val known = recent.map { it.uid }
+        val cachedBodies = recent.filter { it.bodyLoaded }.map { it.uid }.toSet()
         // Self-heal: a folder the server says holds mail but whose local cache is empty cannot be
         // repaired by an incremental pass — the UID watermark sits past everything. Force one
         // full pass so the folder shows its mail again (this is what a user sees as "文件夹有
@@ -535,6 +558,7 @@ class MailEngine(
             windowDays = prefs.syncWindowDays,
             prefetchBodies = if (folder.role == FolderRoles.INBOX) PREFETCH_BODIES else 0,
             knownUids = known,
+            cachedBodyUids = cachedBodies,
             forceFull = stranded
         )
     }
@@ -544,8 +568,13 @@ class MailEngine(
         val attachments = mutableListOf<AttachmentEntity>()
 
         // Bodies and downloaded files are expensive; a header re-sync must never discard them.
-        val cachedBodies = messageDao.bodySnapshots(account.id, folderPath).associateBy { it.id }
-        val cachedAttachments = attachmentDao.getAllForFolder(account.id, folderPath).associateBy { it.id }
+        // Scoped to the UIDs arriving now: reading every row of the folder pulled all cached
+        // body text through SQLite on each sync, which grows without bound as history piles up.
+        val incomingUids = data.headers.map { it.uid }
+        val cachedBodies = if (incomingUids.isEmpty()) emptyMap() else
+            messageDao.bodySnapshotsFor(account.id, folderPath, incomingUids).associateBy { it.id }
+        val cachedAttachments = if (incomingUids.isEmpty()) emptyMap() else
+            attachmentDao.getForFolderUids(account.id, folderPath, incomingUids).associateBy { it.id }
         val now = System.currentTimeMillis()
 
         data.headers.forEach { header ->
@@ -621,16 +650,25 @@ class MailEngine(
     /**
      * Pulls the current \Seen / \Flagged state for the newest cached messages of every folder
      * touched by this sync — flag changes made on a phone or web client are otherwise invisible.
+     *
+     * [freshUids] holds the UIDs the sync itself just read from the server. Those flags are
+     * already current, so they are excluded: on a normal run the newest messages are all inside
+     * the incremental window, the target set comes out empty, and the extra TLS + SELECT-per-
+     * folder pass this used to cost is skipped entirely. Reading them again changed nothing
+     * except the latency.
      */
     private suspend fun reconcileFlags(
         account: AccountEntity,
         credential: MailCredential,
-        folderPaths: List<String>
+        folderPaths: List<String>,
+        freshUids: Map<String, Set<Long>> = emptyMap()
     ) {
         val targets = folderPaths.mapNotNull { path ->
+            val fresh = freshUids[path].orEmpty()
             val uids = messageDao.recentMessages(account.id, path, FLAG_RECONCILE_LIMIT)
                 .map { it.uid }
                 .distinct()
+                .filter { it !in fresh }
             if (uids.isEmpty()) null else path to uids
         }.toMap()
         if (targets.isEmpty()) return
@@ -642,11 +680,13 @@ class MailEngine(
             targets = targets
         )
         flags.forEach { (path, perUid) ->
-            perUid.forEach { (uid, state) ->
-                val id = MailEngine.messageId(account.id, path, uid)
-                messageDao.setRead(id, state.isRead)
-                messageDao.setFlagged(id, state.isFlagged)
-            }
+            // Group by the resulting state so a folder costs at most four UPDATE statements
+            // instead of two per message (30 messages × 8 folders = 480 statements before).
+            perUid.entries
+                .groupBy({ it.value }, { MailEngine.messageId(account.id, path, it.key) })
+                .forEach { (state, ids) ->
+                    messageDao.setFlagsBulk(ids, state.isRead, state.isFlagged)
+                }
         }
     }
 

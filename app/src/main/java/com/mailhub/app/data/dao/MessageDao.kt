@@ -184,6 +184,26 @@ interface MessageDao {
     )
     suspend fun bodySnapshots(accountId: String, folderPath: String): List<BodySnapshot>
 
+    /**
+     * Same projection as [bodySnapshots], limited to the UIDs a sync just received.
+     *
+     * A folder-wide read dragged every cached body through SQLite on each sync; the rows that
+     * matter are only the ones being upserted right now.
+     */
+    @Query(
+        """
+        SELECT id, bodyLoaded, bodyText, bodyHtml, snippet, hasAttachments, attachmentCount,
+               bodyCachedAt, lastAccessAt
+        FROM messages
+        WHERE accountId = :accountId AND folderPath = :folderPath AND uid IN (:uids)
+        """
+    )
+    suspend fun bodySnapshotsFor(
+        accountId: String,
+        folderPath: String,
+        uids: List<Long>
+    ): List<BodySnapshot>
+
     @Query(
         """
         SELECT m.* FROM messages m
@@ -240,6 +260,10 @@ interface MessageDao {
 
     @Query("UPDATE messages SET isFlagged = :flagged WHERE id = :id")
     suspend fun setFlagged(id: String, flagged: Boolean)
+
+    /** Both flags in one statement; the reconciler groups ids by state before calling this. */
+    @Query("UPDATE messages SET isRead = :read, isFlagged = :flagged WHERE id IN (:ids)")
+    suspend fun setFlagsBulk(ids: List<String>, read: Boolean, flagged: Boolean)
 
     @Query("UPDATE messages SET isRead = :read WHERE accountId = :accountId AND folderPath = :folderPath")
     suspend fun setReadForFolder(accountId: String, folderPath: String, read: Boolean)

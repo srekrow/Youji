@@ -5,6 +5,79 @@
 
 ---
 
+## 1.8.0 — 2026-12-08（versionCode 12）
+
+同步链路提速、编译迁到 GitHub Actions、仓库转为公开。**同步结果不变**：消息集合、已读/星标状态、
+服务器端删除的清理范围、UID 水位线、文件夹计数与 1.7.0 完全一致。无数据库结构变更。
+
+### 为什么同步变慢
+
+慢在「每轮固定重复的开销」，不是网络本身：账号越多、文件夹越多、历史越长，代价线性叠加。
+
+| 现象 / 问题 | 根因（1.7.0 及以前） | 处理 |
+|---|---|---|
+| 一次同步要等很久才出第一封新邮件 | 每个账号每轮开 **3 条 TLS 连接**：`listFolders`、`syncFolders`、`refreshFlagsMany` 各自 `withStore`。移动网络一次握手 0.8–2 s | flags 回填改为「只补窗口外的消息」，常见情况下目标集为空、整条连接被跳过（`MailEngine.reconcileFlags` 的 `freshUids` 过滤）。连接数 3 → 1～2 |
+| 文件夹多的账号特别慢 | 每个文件夹 **3 次 FETCH**：`getMessagesByUID` 一次、FLAGS/UID 一次、ENVELOPE/SIZE/CONTENT_INFO 一次 | 合并成一个 `FetchProfile`，一次 `UID FETCH` 取全；服务器拒绝合并项时自动回落为原来的拆分两段（`ImapClient.syncOne`）。3 → 2 |
+| 收件箱没有新邮件，流量也在走 | 每轮都给最新 12 封**重新下载并解析整封 MIME**（含附件结构），不看本地是否已有 | `FolderSyncRequest.cachedBodyUids` 带上本地已缓存正文的 UID，只补缺口（`ImapClient` 预取段）。无新邮件时 12 → 0 |
+| 大文件夹同步越来越卡 | 删除核对用 `getMessagesByUID(min, highest)`，会为区间内**每一封**建 stub；3000 封的目录 = 每轮每目录数百 KB 响应 | 改为 `getMessagesByUID(long[])` 只问本地持有的 ~80 个 UID，仍逐条复核候选（`ImapClient.detectRemoved`）。响应量按目录规模脱钩 |
+| 每轮都有明显的「写库卡顿」 | flags 回填逐封两条 `UPDATE`：30 封 × 8 目录 = 480 条语句；每次同步还要把整个目录的正文快照读进内存 | 回填按「已读/星标」四态合并为至多 4 条 `setFlagsBulk`；正文快照改成 `uid IN (:uids)` 只读本次要 upsert 的行 |
+
+### 保持不变的同步结果
+
+- 拉取的消息集合与排序、`limit` / 日期窗口规则、`UIDVALIDITY` 重建行为均未改。
+- 已读 / 星标：本次同步从服务器读到的 flags 本来就最新，回填只补「本次没读到的旧消息」，
+  两者合并后覆盖的也是同一批消息。
+- 删除核对：仍然只在增量、且 UID 跨度 ≤ 5000 时进行；候选 > 20 或超过已知集合 1/4 时整轮跳过
+  （行为与 1.7.0 一致，没趁机放宽）。
+- 正文缓存：仍然保证「收件箱最新 12 封有正文」，只是不再重复下载已有的。
+
+### 工程化
+
+- **编译迁到 GitHub Actions**：`.github/workflows/android.yml`。推送 `main` / PR 触发编译 + debug 包上传；
+  推送 `v*` 标签触发签名 release、`apksigner verify`、`aapt2` 元数据核对、创建或更新 Release。
+  本机不再需要为「确认能不能编译」跑 Gradle。
+- **签名配置改为可选**：`keystore/mailhub-release.jks` 不存在时 `assembleRelease` 产出未签名 APK 而不是构建失败，
+  使新克隆的仓库与不持有密钥的 CI 也能编译。
+- **仓库可见性**：`srekrow/Youji` 由 private 改为 public。
+- 新增 `scripts/changelog_section.py`（发布说明取自本文件，避免第二份副本）与
+  `scripts/verify_sync_queries.py`（同步查询的等价性与扫描量验证）。
+
+### 兼容性
+
+| 项 | 状态 |
+|---|---|
+| 数据库 | v4，**未变更**（无迁移） |
+| 备份格式 | schema 3，**未变更**（新旧备份互认） |
+| applicationId | `com.mailhub.app`，**未变更** |
+| 签名 | 未变更，可直接覆盖升级 |
+| 最低系统 | Android 8.0（API 26） |
+| 设置项 | 未新增、未改名 |
+
+### 升级
+
+直接覆盖安装。本地账号、分组、联系人、已同步邮件与全部偏好保留；升级后首轮同步会重新计算
+「正文缺口」，因此第一轮可能比之后几轮略慢，属正常。
+
+### 回滚
+
+回滚到 1.7.0 需 `adb install -r -d`（或先卸载）。**回滚前先做 WebDAV 备份**：旧版本打开新版本数据库会触发
+破坏性重建，本地缓存、联系人、分组与账号配置会被清空（服务器邮件不受影响）。详见
+[VERSIONING.md](VERSIONING.md) 第 5 节。
+
+### 验证
+
+```bash
+python3 scripts/verify_sync_queries.py            # 5000 封 / 200 封窗口
+python3 scripts/verify_sync_queries.py 20000 200  # 放大到 2 万封
+$ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging dist/Youji-1.8.0-release.apk \
+  | grep -E "^package|application-label:"
+sha256sum -c dist/SHA256SUMS.txt
+```
+
+结果与限制见 [TESTING.md](TESTING.md) 第 3 节；仍未做真机长跑测量，收益以协议往返数与本地扫描量计。
+
+---
+
 ## 1.7.0 — 2026-12-02（versionCode 11）
 
 应用更名、界面按 Apple HIG 重做、图标重绘、全站文案精简。**无数据库结构变更，升级无需迁移。**

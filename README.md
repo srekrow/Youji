@@ -1,11 +1,14 @@
 # 邮集（Youji）
 
+[![Android](https://github.com/srekrow/Youji/actions/workflows/android.yml/badge.svg)](https://github.com/srekrow/Youji/actions/workflows/android.yml)
+
 一个**本地优先**的多账号聚合邮件客户端：Android 原生，Kotlin + Jetpack Compose，直接讲 IMAP/SMTP 协议，
 不依赖任何第三方邮件 SDK。所有邮件、联系人、分组先落在本机数据库，网络失败只降级为提示，不影响阅读。
 
 - 包名 / applicationId：`com.mailhub.app`（历史遗留命名，**不再变更**，以免升级时被系统当成另一个应用）
-- 仓库：`srekrow/Youji`　·　当前版本：**1.7.0**（versionCode 11）　·　最低系统：Android 8.0（API 26）
+- 仓库：`srekrow/Youji`（公开）　·　当前版本：**1.8.0**（versionCode 12）　·　最低系统：Android 8.0（API 26）
 - 目标系统：Android 14（API 34）　·　界面语言：简体中文
+- 编译与打包由 GitHub Actions 完成（`.github/workflows/android.yml`），本地只需装包验证
 
 > 本文档面向「拿到仓库就能跑起来、能改、能发版」的维护者。所有事实均可在仓库内文件核对，
 > 不依赖任何外部对话记录。文档索引见下一节。
@@ -86,27 +89,31 @@ JDK 17、Android SDK（`platforms;android-34`、`build-tools;34.0.0`）。完整
 
 ### 构建与安装
 
+日常开发不需要在本机跑完整构建：推送到 `main` 或提 PR 后，GitHub Actions 会编译并产出 debug 包
+（见下方「持续集成」）。本机只保留「写代码 → 装包验证」这一步。
+
 ```bash
 # 1. 指向本机 SDK（该文件不入库）
 echo "sdk.dir=/path/to/android-sdk" > local.properties
 
-# 2. Debug 包
+# 2. Debug 包（本地快速自测；CI 也会产出同样的包）
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-# 3. Release 包（用 keystore/mailhub-release.jks 签名，口令在 gradle.properties）
+# 3. Release 包：仅当 keystore 存在时才会签名（CI 由 Secrets 提供）
 ./gradlew :app:assembleRelease
 ```
 
-`local.properties`、`keystore/`、`dist/` 均已在 `.gitignore` 中排除。签名口令是演示值，
-对外分发前必须换掉（见 [docs/RELEASING.md](docs/RELEASING.md) 第 4 节）。
+`local.properties`、`keystore/`、`dist/` 均已在 `.gitignore` 中排除。签名口令不入库：本机放在
+`~/.gradle/gradle.properties`，CI 放在仓库 Secrets（见 [docs/RELEASING.md](docs/RELEASING.md) 第 4 节）。
+`keystore/mailhub-release.jks` 不存在时，`assembleRelease` 产出的是**未签名** APK，不会构建失败。
 
 ### 验证一次构建
 
 ```bash
 $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/release/app-release.apk \
   | grep -E "^package|application-label:"
-# 期望：versionCode='11' versionName='1.7.0'，application-label:'邮集'
+# 期望：versionCode='12' versionName='1.8.0'，application-label:'邮集'
 ```
 
 更完整的验证方式（含装机手测清单）见 [docs/TESTING.md](docs/TESTING.md)。
@@ -117,9 +124,20 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/releas
 
 | 文件 | 说明 |
 |---|---|
-| `Youji-1.7.0-release.apk` | 已签名，可直接安装（versionCode 11 / 1.7.0） |
-| `Youji-1.7.0-debug.apk` | debug 签名，applicationId 带 `.debug` 后缀，可与 release 版共存 |
+| `Youji-1.8.0-release.apk` | 已签名，可直接安装（versionCode 12 / 1.8.0） |
+| `Youji-1.8.0-debug.apk` | debug 签名，applicationId 带 `.debug` 后缀，可与 release 版共存 |
 | `SHA256SUMS.txt` | 上述两个包的 SHA-256 |
+
+### 持续集成
+
+`.github/workflows/android.yml` 承担全部编译工作，本机不再需要为「检查能不能编译」跑一次 Gradle。
+
+| 触发 | 做什么 | 产物 |
+|---|---|---|
+| 推送到 `main`、任何 PR、手动 dispatch | JDK 17 + SDK 34 → `compileDebugKotlin` + `compileReleaseKotlin` → `assembleDebug` | Actions Artifacts 里的 `Youji-<版本>-debug.apk`（保留 30 天） |
+| 推送 `v*` 标签 | 同上，再用 Secrets 里的 keystore 签名 `assembleRelease`，跑 `apksigner verify` 与 `aapt2 dump badging`，然后建/更新 GitHub Release 并附上两个 APK 与 `SHA256SUMS.txt` | Release 附件 |
+
+需要一次性配置的 4 个 Secrets 与失败排查见 [docs/BUILD.md](docs/BUILD.md) 第 8 节。
 
 ---
 
@@ -155,10 +173,11 @@ Youji/
 
 ## 五、版本与发布
 
-- 版本号 `MAJOR.MINOR.PATCH`，`versionCode` 每次发版单调 +1（当前 11）。规则与破坏性变更判定见
+- 版本号 `MAJOR.MINOR.PATCH`，`versionCode` 每次发版单调 +1（当前 12）。规则与破坏性变更判定见
   [docs/VERSIONING.md](docs/VERSIONING.md)。
 - 每个版本改了什么（含问题根因）见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 - 发布流程、标签规范、GitHub Release 步骤见 [docs/RELEASING.md](docs/RELEASING.md)。
+- 发版的编译与上传都由 Actions 完成：本地只需 `git tag v1.8.0 && git push origin v1.8.0`。
 
 ---
 
@@ -226,19 +245,31 @@ Youji/
 
 ## 九、同步策略
 
+一次账号级同步的协议开销（1.8.0 起）：
+
+| 步骤 | 连接数 | 每文件夹命令数 |
+|---|---|---|
+| `LIST` 文件夹索引 | 1 条（`withStore`） | — |
+| 批量增量拉取 | 1 条（复用同一条，最多重连 1 次） | 1×`SELECT` + 1×`UID FETCH`（增量范围）+ 1×`FETCH`（FLAGS/ENVELOPE/SIZE 合并）+ 0～1×`UID FETCH <set>`（删除核对） |
+| flags 回填 | 0 条（无待回填消息时）、否则 1 条 | 只在「本地有、且不在本次增量窗口内」的消息存在时才跑 |
+
 - **全文件夹同步**：每次同步重列文件夹索引，在同一条连接上依次 SELECT 并增量拉取已勾选的文件夹；
   单账号时间预算 150 秒，超时的文件夹保留旧水位线，下次继续。连接中断只影响剩余文件夹，
   已同步的照常落库。
 - **全量 vs 增量**：首次同步（或 `UIDVALIDITY` 变化、或缓存被确认清空）取最新 `limit` 封，
   **不套用日期窗口**；日期窗口只用于增量尾部。
-- **头部优先**：首次同步只拉 `ENVELOPE / FLAGS / SIZE / BODYSTRUCTURE`，收件箱最新 12 封额外拉正文，
-  其余打开时按需拉取。
-- **增量**：以 UID 水位线推进；`UIDVALIDITY` 变化时整目录重建；增量时做一次删除核对（候选 UID 逐条复核，
-  读取不完整则整轮跳过）。
+- **头部优先**：首次同步只拉 `ENVELOPE / FLAGS / SIZE / BODYSTRUCTURE`；收件箱最新 12 封额外拉正文，
+  **只补本地还没有的**（正文已缓存的跳过），其余打开时按需拉取。
+- **增量**：以 UID 水位线推进；`UIDVALIDITY` 变化时整目录重建；增量时做一次删除核对，探针是
+  `UID FETCH <本地持有 UID 集合>`（不再按 `[min, highest]` 全范围扫），候选再逐条复核，读取不完整则整轮跳过。
 - **自愈**：服务器有邮件、本地缓存为 0、且此前同步过的文件夹，下次同步强制全量重拉一次。
-- **状态回填**：每次同步对每个同步过的文件夹最近 30 封校对 flags。
+- **状态回填**：只覆盖本次没有读到的消息（窗口外的旧邮件），因此绝大多数同步不再额外建连；
+  写入按「已读/星标」四态合并成至多 4 条 `UPDATE`，不再逐封两条。
 - **后台**：WorkManager 周期任务，最短 15 分钟，支持仅 Wi-Fi 与指数退避（首次 10 分钟）。
 - **会话复用**：读信、取附件、回写 `\Seen` 共用一条热会话（同账号 90 秒内复用，最多 3 条）。
+
+每个步骤为什么这样设计、以及 1.8.0 之前慢在哪里，见
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 第 4 节与 [docs/CHANGELOG.md](docs/CHANGELOG.md) 1.8.0 条目。
 
 ---
 
