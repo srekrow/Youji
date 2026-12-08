@@ -58,9 +58,11 @@ Actions → `Android` → 对应运行，两个 job：
 | job | 做什么 |
 |---|---|
 | `Compile & package` | 编译 debug + release 的 Kotlin，产出 debug APK 并上传 Artifact |
+| `Signing availability` | 检查 Secrets 是否齐备，输出 `can_sign` |
 | `Sign & publish` | 用 Secrets 里的 keystore 签名 release、`apksigner verify`、`aapt2 dump badging`、`gh release create`（已存在则 `upload --clobber`） |
 
-先看 `build` 是否绿；`release` 失败最常见的原因是 Secrets 没配齐，见 [BUILD.md](BUILD.md) 第 8 节。
+先看 `build` 是否绿。若 `Sign & publish` 显示为 **skipped**，说明 Secrets 没配齐（`preflight` 会输出
+`can_sign=false` 并发一条 notice）——此时用第 3 节的本机兜底流程发版；配齐 Secrets 后重跑该次运行即可。
 
 ### 2.5 产物命名
 

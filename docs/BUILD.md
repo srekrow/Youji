@@ -189,8 +189,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | job | 触发 | 步骤 | 产出 |
 |---|---|---|---|
 | `build` | 推送到 `main`、任何 PR、手动 `workflow_dispatch` | checkout → JDK 17（temurin）→ `gradle/actions/setup-gradle` → 检查 `platforms;android-34` → `compileDebugKotlin` + `compileReleaseKotlin` → `assembleDebug` | Artifact `Youji-<版本>-debug`，保留 30 天 |
-| `release` | 推送 `v*` 标签（`needs: build`） | 同上 + 还原本地 keystore → `assembleRelease` → `apksigner verify` + `aapt2 dump badging` → `gh release create/upload` | GitHub Release 附件：release APK、debug APK、`SHA256SUMS.txt` |
+| `preflight` | 推送 `v*` 标签 | 只检查 `ANDROID_KEYSTORE_BASE64` 是否存在，输出 `can_sign` | 无（job 级 `if` 读不到 `secrets`，所以由它转一手） |
+| `release` | 推送 `v*` 标签且 `can_sign == 'true'`（`needs: [build, preflight]`） | 还原本地 keystore → `assembleRelease` → `apksigner verify` + `aapt2 dump badging` → `gh release create/upload` | GitHub Release 附件：release APK、debug APK、`SHA256SUMS.txt` |
 
+- 两个 job 都在 checkout 后先 `chmod +x gradlew`：Windows 克隆（`core.filemode=false`）可能丢掉执行位，
+  否则 runner 上会报 `./gradlew: Permission denied`（退出码 126）。
 - 两个 job 都跑在 `ubuntu-latest`，`timeout-minutes: 45`；同一分支的重复触发由 `concurrency` 取消旧运行。
 - 版本号不写在 workflow 里：`build` 用一个 `grep` 从 `app/build.gradle.kts` 读出 `versionName`，
   避免两处维护。
@@ -209,14 +212,16 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | `ANDROID_KEY_ALIAS` | key 别名 | 默认 `mailhub` |
 | `ANDROID_KEY_PASSWORD` | key 口令 | 与 keystore 一致 |
 
-缺 `ANDROID_KEYSTORE_BASE64` 时 `release` job 会以 `::error::` 明确失败，而不是发一个装不上的包。
+没配 `ANDROID_KEYSTORE_BASE64` 时 `preflight` 输出 `can_sign=false`，`release` job **显示为 skipped**
+（不是 failed），标签构建保持绿色；此时用 [RELEASING.md](RELEASING.md) 第 3 节的本机兜底流程发版。
+这样「没有密钥」和「密钥错了」不会混成同一个红叉。
 `GITHUB_TOKEN` 由 Actions 自动注入，无需配置；job 已声明 `permissions: contents: write` 才能建 Release。
 
 ### 8.3 看失败原因
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `Secret ANDROID_KEYSTORE_BASE64 is not set` | 未配 Secrets | 按 8.2 配齐 |
+| `Sign & publish` 显示 skipped | 未配 `ANDROID_KEYSTORE_BASE64` | 按 8.2 配齐后重新跑该次运行（Re-run jobs） |
 | `Keystore was tampered with, or password was incorrect` | base64 被换行截断，或口令不对 | 重新生成 base64（不要带换行），核对口令 |
 | `Failed to find platform android-34` | runner 镜像未预装该 platform，`sdkmanager` 那步也没跑 | 检查「Ensure Android SDK packages」步骤日志 |
 | `docs/CHANGELOG.md has no section for X` | 标签版本与 CHANGELOG 标题不一致 | 补 CHANGELOG 条目或改标签 |
