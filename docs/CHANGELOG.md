@@ -74,7 +74,20 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging dist/Youji-1.8.0-release.apk
 sha256sum -c dist/SHA256SUMS.txt
 ```
 
-结果与限制见 [TESTING.md](TESTING.md) 第 3 节；仍未做真机长跑测量，收益以协议往返数与本地扫描量计。
+结果：
+
+| 项 | 结果 |
+|---|---|
+| 编译 | 本地 `compileDebugKotlin` 与 CI `Compile Kotlin (debug + release)` 均通过 |
+| 数据库扫描量 | 5000 封目录：5000 行 / 14.3 ms → 200 行 / 4.3 ms；20000 封：20000 行 / 48.8 ms → 200 行 / 4.3 ms（`verify_sync_queries.py`，内存库） |
+| 查询等价性 | 两种写法在本次窗口上返回的 id 集合完全一致（脚本断言） |
+| APK 元数据 | `versionCode='12'`、`versionName='1.8.0'`、`application-label:'邮集'` |
+| 签名 | `apksigner verify` 通过，证书与 1.7.0 同一把（覆盖升级可行） |
+| CI `build` job | 绿灯，产出 `Youji-1.8.0-debug`（18.6 MB，Artifact） |
+| CI 标签 job | 绿灯；未配置签名 Secrets 时 `Sign & publish` 为 skipped（见 [BUILD.md](BUILD.md) 8.2） |
+
+仍未做真机长跑测量：收益以协议往返数与本地扫描量计，装机观感需按 [TESTING.md](TESTING.md) 7.3 核对
+「同步结果没变」。
 
 ---
 

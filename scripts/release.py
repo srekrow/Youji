@@ -23,6 +23,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 CHANGELOG = Path(__file__).resolve().parent.parent / "docs" / "CHANGELOG.md"
 API = "https://api.github.com"
 
@@ -56,16 +58,15 @@ def request(url: str, token: str, data: bytes | None = None, method: str | None 
 
 
 def section(version: str) -> str:
+    """Same extraction the CI release job uses — one parser, no second copy to drift."""
+    from changelog_section import section as extract
+
     if not CHANGELOG.exists():
         sys.exit(f"missing {CHANGELOG}")
-    text = CHANGELOG.read_text(encoding="utf-8")
-    start = re.search(rf"^## {re.escape(version)}\b.*$", text, re.MULTILINE)
-    if not start:
-        sys.exit(f"no '## {version}' section in {CHANGELOG.name}; add the changelog entry first")
-    rest = text[start.start():]
-    nxt = re.search(r"^## ", rest[3:], re.MULTILINE)
-    body = rest if not nxt else rest[: nxt.start() + 3]
-    return body.strip()
+    try:
+        return extract(version)
+    except SystemExit as exc:
+        sys.exit(f"{exc}; add the changelog entry first")
 
 
 def main() -> None:

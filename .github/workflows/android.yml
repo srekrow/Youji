@@ -146,13 +146,13 @@ jobs:
           mkdir -p keystore
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/mailhub-release.jks
 
-      - name: Assemble release APK
+      - name: Assemble release & debug APK
         env:
           MAILHUB_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           MAILHUB_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           MAILHUB_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew --no-daemon :app:assembleRelease \
+          ./gradlew --no-daemon :app:assembleRelease :app:assembleDebug \
             -PMAILHUB_STORE_FILE=keystore/mailhub-release.jks \
             -PMAILHUB_STORE_PASSWORD="$MAILHUB_STORE_PASSWORD" \
             -PMAILHUB_KEY_ALIAS="$MAILHUB_KEY_ALIAS" \
