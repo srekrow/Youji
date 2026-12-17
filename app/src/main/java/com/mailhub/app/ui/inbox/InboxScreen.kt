@@ -228,13 +228,15 @@ fun InboxScreen(
                                             onManageGroups()
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("全部标为已读") },
-                                        onClick = {
-                                            menuOpen = false
-                                            vm.markFolderRead()
-                                        }
-                                    )
+                                    if (scope is InboxScope.Account) {
+                                        DropdownMenuItem(
+                                            text = { Text("全部标为已读") },
+                                            onClick = {
+                                                menuOpen = false
+                                                vm.markFolderRead()
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("添加邮箱") },
                                         onClick = {

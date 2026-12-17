@@ -40,10 +40,6 @@ object SyncScheduler {
 
     private const val WORK_NAME = "mailhub-periodic-sync"
 
-    fun ensureScheduled(context: Context) {
-        schedule(context, 15, false)
-    }
-
     fun schedule(context: Context, intervalMinutes: Int, wifiOnly: Boolean, enabled: Boolean = true) {
         val workManager = WorkManager.getInstance(context)
         if (!enabled) {

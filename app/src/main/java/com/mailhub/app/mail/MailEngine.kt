@@ -830,9 +830,11 @@ class MailEngine(
         }
     }
 
-    private suspend fun dropLocalCopy(messageId: String) {
+    private suspend fun dropLocalCopy(messageId: String, deleteFiles: Boolean = true) {
         attachmentDao.getForMessage(messageId).forEach { attachment ->
-            attachment.localPath?.let { path -> runCatching { File(path).delete() } }
+            if (deleteFiles) {
+                attachment.localPath?.let { path -> runCatching { File(path).delete() } }
+            }
         }
         attachmentDao.deleteForMessage(messageId)
         messageDao.delete(messageId)
@@ -1053,7 +1055,7 @@ class MailEngine(
         val toList = splitRecipients(to)
         val ccList = splitRecipients(cc)
         val bccList = splitRecipients(bcc)
-        val html = body.replace("\n", "<br/>")
+        val html = textToHtml(body)
 
         return try {
             val sender = SmtpSender(account.serverConfig(), account.email, credential)
@@ -1077,9 +1079,27 @@ class MailEngine(
             )
 
             // Replace the previous copy of this draft, so editing twice does not leave two.
+            // Its local attachment rows point at the same files the new draft still reuses, so
+            // only the server copy and the rows go — never the files themselves.
             if (draftMessageId != null) {
-                runCatching { deleteMessage(draftMessageId) }
-                    .onFailure { DiagLog.w("Engine", "old draft not removed id=$draftMessageId", it) }
+                val previous = messageDao.getById(draftMessageId)
+                if (previous != null) {
+                    val removed = runCatching {
+                        imap.deleteMessage(
+                            cfg = account.serverConfig(),
+                            email = account.email,
+                            credential = credential,
+                            folderPath = previous.folderPath,
+                            uid = previous.uid
+                        )
+                    }
+                    val failure = removed.exceptionOrNull()
+                    if (failure != null && failure !is java.io.FileNotFoundException) {
+                        DiagLog.w("Engine", "old draft not removed id=$draftMessageId", failure)
+                    }
+                }
+                runCatching { dropLocalCopy(draftMessageId, deleteFiles = false) }
+                    .onFailure { DiagLog.w("Engine", "old draft rows not removed id=$draftMessageId", it) }
             }
 
             if (uid == null) {
@@ -1169,12 +1189,16 @@ class MailEngine(
             attachmentDao.upsertAll(
                 attachments.mapIndexed { index, file ->
                     AttachmentEntity(
-                        id = "$id#$index",
+                        // Local draft rows are written before the server's MIME leaf layout is
+                        // known, so partIndex is a negative placeholder resolved on first
+                        // download. index - size keeps rows ordered ASC (0 - n … -1) and the id
+                        // stays unique per attachment.
+                        id = "$id#local-$index",
                         messageId = id,
                         accountId = account.id,
                         folderPath = folderPath,
                         uid = uid,
-                        partIndex = index,
+                        partIndex = index - attachments.size,
                         fileName = file.prettyName(),
                         mimeType = mimeOf(file.name),
                         sizeBytes = file.length(),
@@ -1340,6 +1364,7 @@ class MailEngine(
             val (accountId, folderPath) = key
             val account = accountDao.getById(accountId) ?: run {
                 failed += group.size
+                if (firstError == null) firstError = AppError("账号不存在", "该账号已被删除。", retryable = false)
                 return@forEach
             }
             val credential = when (val c = credentialFor(account)) {
@@ -1396,14 +1421,22 @@ class MailEngine(
     }
 
     suspend fun markFolderRead(accountId: String, folderPath: String) {
+        // Collect the unread UIDs *before* flipping local state: querying `isRead = 0` after
+        // setReadForFolder always came back empty, so nothing was ever pushed to the server.
+        val unreadUids = messageDao.unreadUidsInFolder(accountId, folderPath)
         messageDao.setReadForFolder(accountId, folderPath, true)
+        if (unreadUids.isEmpty()) return
         val account = accountDao.getById(accountId) ?: return
         val credential = credentialFor(account).let { if (it is AppResult.Ok) it.value else return }
-        val recent = messageDao.unreadInFolder(accountId, folderPath, 50)
         runCatching {
-            recent.forEach { m ->
-                imap.setSeen(account.serverConfig(), account.email, credential, folderPath, m.uid, true)
-            }
+            imap.setSeenMany(
+                cfg = account.serverConfig(),
+                email = account.email,
+                credential = credential,
+                folderPath = folderPath,
+                uids = unreadUids,
+                seen = true
+            )
         }.onFailure { DiagLog.w("Engine", "markFolderRead partial", it) }
     }
 
@@ -1438,13 +1471,25 @@ class MailEngine(
         }
         val target = File(attachmentCacheDir(), safeName("${attachment.id}-${attachment.fileName}"))
         return try {
+            val partIndex = if (attachment.partIndex >= 0) {
+                attachment.partIndex
+            } else {
+                resolveDraftPartIndex(account, credential, attachment).also { resolved ->
+                    if (resolved >= 0) {
+                        runCatching { attachmentDao.updatePartIndex(attachment.id, resolved) }
+                    }
+                }
+            }
+            if (partIndex < 0) {
+                throw java.io.FileNotFoundException("attachment part not found for ${attachment.id}")
+            }
             imap.downloadAttachment(
                 cfg = account.serverConfig(),
                 email = account.email,
                 credential = credential,
                 folderPath = attachment.folderPath,
                 uid = attachment.uid,
-                partIndex = attachment.partIndex,
+                partIndex = partIndex,
                 target = target
             )
             attachmentDao.updateCacheState(attachmentId, "CACHED", target.absolutePath)
@@ -1454,6 +1499,33 @@ class MailEngine(
             DiagLog.w("Engine", "attachment download failed id=$attachmentId", t)
             AppResult.Err(MailErrors.from(t, FailureStage.ATTACHMENT, account.accountType, account.imapHost))
         }
+    }
+
+    /**
+     * Local draft rows are stored before the server's MIME tree is parsed, so their partIndex
+     * is a negative placeholder. Re-read the message once and match the stored file name to
+     * the real leaf slot.
+     */
+    private suspend fun resolveDraftPartIndex(
+        account: AccountEntity,
+        credential: MailCredential,
+        attachment: AttachmentEntity
+    ): Int {
+        val loaded = runCatching {
+            imap.loadMessage(
+                cfg = account.serverConfig(),
+                email = account.email,
+                credential = credential,
+                folderPath = attachment.folderPath,
+                uid = attachment.uid,
+                markSeen = false
+            )
+        }.getOrNull() ?: return -1
+        val candidates = loaded.attachments.filter { !it.isInline }
+        val localIndex = attachment.id.substringAfterLast("#local-", "").toIntOrNull()
+        val match = candidates.firstOrNull { it.fileName == attachment.fileName }
+            ?: localIndex?.let { candidates.getOrNull(it) }
+        return match?.partIndex ?: -1
     }
 
     // ------------------------------------------------------------------ cache
@@ -1476,13 +1548,17 @@ class MailEngine(
 
         var files = 0
         var bytes = 0L
-        val attachmentCutoff = now - days.coerceAtLeast(1) * 24L * 60 * 60 * 1000
-        attachmentCacheDir().listFiles()?.forEach { file ->
-            if (file.isFile && file.lastModified() < attachmentCutoff) {
-                val size = file.length()
-                if (runCatching { file.delete() }.getOrDefault(false)) {
-                    files++
-                    bytes += size
+        // "不清理" (days <= 0) must mean no eviction at all; this used to clamp to one day and
+        // silently delete attachment files anyway.
+        if (days > 0) {
+            val attachmentCutoff = now - days * 24L * 60 * 60 * 1000
+            attachmentCacheDir().listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < attachmentCutoff) {
+                    val size = file.length()
+                    if (runCatching { file.delete() }.getOrDefault(false)) {
+                        files++
+                        bytes += size
+                    }
                 }
             }
         }
@@ -1540,8 +1616,8 @@ class MailEngine(
             if (signature != null) append("\n\n-- \n").append(signature)
         }
         val html = buildString {
-            append(body.replace("\n", "<br/>"))
-            if (signature != null) append("<br/><br/>-- <br/>").append(signature.replace("\n", "<br/>"))
+            append(textToHtml(body))
+            if (signature != null) append("<br/><br/>-- <br/>").append(textToHtml(signature))
         }
         val sentPath = folderDao.getByRole(account.id, FolderRoles.SENT)?.path
         val toList = splitRecipients(to)
@@ -1627,6 +1703,21 @@ class MailEngine(
         FolderRoles.SPAM -> 4
         FolderRoles.TRASH -> 5
         else -> 6
+    }
+
+    /** Escapes plain text before embedding it in the generated `text/html` alternative. */
+    private fun textToHtml(text: String): String = buildString(text.length + 16) {
+        text.forEach { c ->
+            when (c) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                '\n' -> append("<br/>")
+                else -> append(c)
+            }
+        }
     }
 
     private fun safeName(raw: String): String {

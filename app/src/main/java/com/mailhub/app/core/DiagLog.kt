@@ -39,8 +39,10 @@ object DiagLog {
     fun recent(limit: Int = 300): String = synchronized(lock) { buffer.takeLast(limit).joinToString("\n") }
 
     private fun write(level: String, tag: String, message: String) {
-        val line = "${stamp.format(Date())} $level/$tag: ${redact(message)}"
+        val safe = redact(message)
         synchronized(lock) {
+            // SimpleDateFormat is not thread-safe; format inside the lock, never before it.
+            val line = "${stamp.format(Date())} $level/$tag: $safe"
             buffer.addLast(line)
             while (buffer.size > 500) buffer.removeFirst()
             runCatching {

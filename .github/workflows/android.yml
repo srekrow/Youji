@@ -92,13 +92,15 @@ jobs:
       - id: check
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE" ]; then
+          if [ -n "$KEYSTORE" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             echo "can_sign=true" >> "$GITHUB_OUTPUT"
-            echo "keystore secret present"
+            echo "signing secrets present"
           else
             echo "can_sign=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::ANDROID_KEYSTORE_BASE64 is not set — signed release skipped. See docs/RELEASING.md §2."
+            echo "::notice::Signing secrets incomplete (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_PASSWORD) — signed release skipped. See docs/RELEASING.md §2."
           fi
 
   release:

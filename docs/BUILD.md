@@ -37,17 +37,18 @@ export ANDROID_HOME=/path/to/android-sdk
 | 属性 | 默认值 | 说明 |
 |---|---|---|
 | `MAILHUB_STORE_FILE` | `keystore/mailhub-release.jks` | 相对仓库根目录 |
-| `MAILHUB_STORE_PASSWORD` | `mailhub2026` | **演示值，不可用于正式分发** |
+| `MAILHUB_STORE_PASSWORD` | **无** | 必须由属性提供，仓库内不保存口令 |
 | `MAILHUB_KEY_ALIAS` | `mailhub` | |
-| `MAILHUB_KEY_PASSWORD` | `mailhub2026` | |
+| `MAILHUB_KEY_PASSWORD` | **无** | 必须由属性提供，仓库内不保存口令 |
 
 可用 `-PMAILHUB_STORE_FILE=...` 或 `~/.gradle/gradle.properties` 覆盖，避免把真实口令写进仓库。
 `keystore/` 已在 `.gitignore` 中，**不会**被提交。
 
-**签名是可选的**：`signingConfigs.release` 只在 `MAILHUB_STORE_FILE` 指向的文件存在时才被挂到
-`release` 上，否则 `assembleRelease` 产出 `app-release-unsigned.apk`。这样新克隆的仓库、没有密钥的
-CI 与贡献者都能编译，不会因为缺 keystore 直接失败。判断逻辑在 `app/build.gradle.kts` 的
-`val releaseKeystore = rootProject.file(...)` 处。
+**签名是可选的**：`signingConfigs.release` 只在 `MAILHUB_STORE_FILE` 指向的文件存在、且
+`MAILHUB_STORE_PASSWORD` 与 `MAILHUB_KEY_PASSWORD` 都非空时才被挂到 `release` 上，否则
+`assembleRelease` 产出 `app-release-unsigned.apk`。这样新克隆的仓库、没有密钥的 CI 与贡献者都能
+编译，不会因为缺 keystore 直接失败；仓库公开后也不再有任何默认口令可被利用。判断逻辑在
+`app/build.gradle.kts` 的 `val signingReady = ...` 处。
 
 ---
 
@@ -184,12 +185,12 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 `.github/workflows/android.yml` 是仓库的常规编译通道：**本机不再需要为「能不能编译」跑 Gradle**，
 只有写代码时想快速验证才在本机 `compileDebugKotlin`。
 
-### 8.1 两个 job
+### 8.1 三个 job
 
 | job | 触发 | 步骤 | 产出 |
 |---|---|---|---|
 | `build` | 推送到 `main`、任何 PR、手动 `workflow_dispatch` | checkout → JDK 17（temurin）→ `gradle/actions/setup-gradle` → 检查 `platforms;android-34` → `compileDebugKotlin` + `compileReleaseKotlin` → `assembleDebug` | Artifact `Youji-<版本>-debug`，保留 30 天 |
-| `preflight` | 推送 `v*` 标签 | 只检查 `ANDROID_KEYSTORE_BASE64` 是否存在，输出 `can_sign` | 无（job 级 `if` 读不到 `secrets`，所以由它转一手） |
+| `preflight` | 推送 `v*` 标签 | 检查 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD` 是否都存在，输出 `can_sign` | 无（job 级 `if` 读不到 `secrets`，所以由它转一手） |
 | `release` | 推送 `v*` 标签且 `can_sign == 'true'`（`needs: [build, preflight]`） | 还原本地 keystore → `assembleRelease` → `apksigner verify` + `aapt2 dump badging` → `gh release create/upload` | GitHub Release 附件：release APK、debug APK、`SHA256SUMS.txt` |
 
 - 两个 job 都在 checkout 后先 `chmod +x gradlew`：Windows 克隆（`core.filemode=false`）可能丢掉执行位，
@@ -212,7 +213,8 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 | `ANDROID_KEY_ALIAS` | key 别名 | 默认 `mailhub` |
 | `ANDROID_KEY_PASSWORD` | key 口令 | 与 keystore 一致 |
 
-没配 `ANDROID_KEYSTORE_BASE64` 时 `preflight` 输出 `can_sign=false`，`release` job **显示为 skipped**
+没配齐三个必需 Secret（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_PASSWORD`）时
+`preflight` 输出 `can_sign=false`，`release` job **显示为 skipped**
 （不是 failed），标签构建保持绿色；此时用 [RELEASING.md](RELEASING.md) 第 3 节的本机兜底流程发版。
 这样「没有密钥」和「密钥错了」不会混成同一个红叉。
 `GITHUB_TOKEN` 由 Actions 自动注入，无需配置；job 已声明 `permissions: contents: write` 才能建 Release。

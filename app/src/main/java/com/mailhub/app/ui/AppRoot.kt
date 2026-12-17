@@ -84,21 +84,23 @@ object Routes {
     fun inbox(accountId: String? = null, folder: String? = null, groupId: String? = null): String {
         val params = buildList {
             if (accountId != null) add("accountId=$accountId")
-            if (folder != null) add("folder=${java.net.URLEncoder.encode(folder, "UTF-8")}")
+            // Uri.encode uses %20 for spaces; URLEncoder emits '+', which Navigation's Uri.decode
+            // leaves as a literal plus. Arguments arrive already decoded in NavHost.
+            if (folder != null) add("folder=${android.net.Uri.encode(folder)}")
             if (groupId != null) add("groupId=$groupId")
         }
         return if (params.isEmpty()) INBOX_BASE else "$INBOX_BASE?" + params.joinToString("&")
     }
 
-    fun message(id: String) = "message/" + java.net.URLEncoder.encode(id, "UTF-8")
+    fun message(id: String) = "message/" + android.net.Uri.encode(id)
 
     fun account(id: String) = "account/$id"
 
     fun compose(accountId: String? = null, to: String? = null, subject: String? = null): String {
         val params = buildList {
             if (accountId != null) add("accountId=$accountId")
-            if (to != null) add("to=${java.net.URLEncoder.encode(to, "UTF-8")}")
-            if (subject != null) add("subject=${java.net.URLEncoder.encode(subject, "UTF-8")}")
+            if (to != null) add("to=${android.net.Uri.encode(to)}")
+            if (subject != null) add("subject=${android.net.Uri.encode(subject)}")
         }
         return if (params.isEmpty()) "compose" else "compose?" + params.joinToString("&")
     }
@@ -269,9 +271,7 @@ fun AppRoot(
             ) { entry ->
                 InboxScreen(
                     accountId = entry.arguments?.getString("accountId"),
-                    initialFolder = entry.arguments?.getString("folder")?.let {
-                        java.net.URLDecoder.decode(it, "UTF-8")
-                    },
+                    initialFolder = entry.arguments?.getString("folder"),
                     groupId = entry.arguments?.getString("groupId"),
                     onOpenMessage = { navController.navigate(Routes.message(it)) },
                     onCompose = { account -> navController.navigate(Routes.compose(account)) },
@@ -292,9 +292,7 @@ fun AppRoot(
                 arguments = listOf(navArgument("messageId") { type = NavType.StringType })
             ) { entry ->
                 MessageDetailScreen(
-                    messageId = java.net.URLDecoder.decode(
-                        entry.arguments?.getString("messageId").orEmpty(), "UTF-8"
-                    ),
+                    messageId = entry.arguments?.getString("messageId").orEmpty(),
                     onBack = { navController.popBackStack() },
                     onCompose = { to, subject ->
                         navController.navigate(Routes.compose(to = to, subject = subject))
@@ -397,12 +395,8 @@ fun AppRoot(
             ) { entry ->
                 ComposeScreen(
                     initialAccountId = entry.arguments?.getString("accountId"),
-                    initialTo = entry.arguments?.getString("to")?.let {
-                        java.net.URLDecoder.decode(it, "UTF-8")
-                    },
-                    initialSubject = entry.arguments?.getString("subject")?.let {
-                        java.net.URLDecoder.decode(it, "UTF-8")
-                    },
+                    initialTo = entry.arguments?.getString("to"),
+                    initialSubject = entry.arguments?.getString("subject"),
                     onBack = { navController.popBackStack() },
                     onSent = { navController.popBackStack() }
                 )

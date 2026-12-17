@@ -2,7 +2,10 @@ package com.mailhub.app.ui.detail
 
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -652,6 +655,30 @@ private fun HtmlBody(
                     settings.setSupportZoom(true)
                     settings.builtInZoomControls = true
                     settings.displayZoomControls = false
+                    // Keep the reader on the message: links open in the system browser instead of
+                    // replacing the email inside this WebView (where there is no back button).
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val uri = request?.url ?: return true
+                            val scheme = uri.scheme?.lowercase()
+                            if (scheme == "http" || scheme == "https" ||
+                                scheme == "mailto" || scheme == "tel"
+                            ) {
+                                val context = view?.context ?: ctx
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, uri).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            }
+                            return true
+                        }
+                    }
                 }
             },
             update = { web ->

@@ -81,7 +81,7 @@ SHA256SUMS.txt                    # 上述两个包的 SHA-256
 ## 3. 本机兜底（CI 不可用时）
 
 ```bash
-# 1) 构建（keystore 存在才签名，见 BUILD.md 第 4 节）
+# 1) 构建（keystore 与两项口令齐备才签名，见 BUILD.md 第 4 节）
 ./gradlew :app:assembleRelease :app:assembleDebug
 
 # 2) 归档
@@ -131,7 +131,9 @@ python scripts/release.py --version 1.8.0 --title "1.8.0 — <主题>" \
 ### 4.3 签名密钥
 
 真实 keystore 与其口令只放三处：本机 `~/.gradle/gradle.properties`、CI Secrets、离线备份。
-仓库里只有「怎么配置」的说明，没有任何密钥材料。
+仓库里只有「怎么配置」的说明，没有任何密钥材料，也没有默认口令：本机兜底构建前必须先在
+`~/.gradle/gradle.properties` 设置 `MAILHUB_STORE_PASSWORD` 与 `MAILHUB_KEY_PASSWORD`（缺任一项只会
+产出未签名 APK）。
 
 ---
 

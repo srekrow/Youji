@@ -312,7 +312,10 @@ class ImapClient {
             }
 
             val headers = mutableListOf<RemoteHeader>()
-            var highestUid = request.lastUid
+            // A full pass takes the watermark from what was actually read in the *new* UID
+            // sequence. Keeping the old value after UIDVALIDITY moved left lastUid above every
+            // new UID, so the next incremental pass (lastUid+1 … LASTUID) came back empty forever.
+            var highestUid = if (fullPass) 0L else request.lastUid
             selected.forEach { msg ->
                 val uid = runCatching { (folder as UIDFolder).getUID(msg) }.getOrDefault(-1L)
                 if (uid <= 0) return@forEach
@@ -505,14 +508,13 @@ class ImapClient {
     ): Map<Long, FlagState> = withContext(Dispatchers.IO) {
         if (uids.isEmpty()) return@withContext emptyMap()
         withFolder(cfg, email, credential, folderPath, Folder.READ_ONLY) { folder ->
-            val min = uids.min()
-            val max = uids.max()
-            val msg = (folder as UIDFolder).getMessagesByUID(min, max)
+            val msg = (folder as UIDFolder).getMessagesByUID(uids.distinct().toLongArray())
+                .filterNotNull()
             val profile = FetchProfile().apply {
                 add(FetchProfile.Item.FLAGS)
                 add(UIDFolder.FetchProfileItem.UID)
             }
-            runCatching { folder.fetch(msg, profile) }
+            runCatching { folder.fetch(msg.toTypedArray(), profile) }
             val wanted = uids.toHashSet()
             msg.mapNotNull { m ->
                 val uid = runCatching { (folder as UIDFolder).getUID(m) }.getOrDefault(-1L)
@@ -547,14 +549,16 @@ class ImapClient {
                 runCatching {
                     folder.open(Folder.READ_ONLY)
                     try {
-                        val min = uids.min()
-                        val max = uids.max()
-                        val messages = (folder as UIDFolder).getMessagesByUID(min, max)
+                        // A UID *set* FETCH asks for exactly the rows we hold; the old
+                        // [min, max] range materialised a stub for every UID in between.
+                        val messages = (folder as UIDFolder)
+                            .getMessagesByUID(uids.distinct().toLongArray())
+                            .filterNotNull()
                         val profile = FetchProfile().apply {
                             add(FetchProfile.Item.FLAGS)
                             add(UIDFolder.FetchProfileItem.UID)
                         }
-                        runCatching { folder.fetch(messages, profile) }
+                        runCatching { folder.fetch(messages.toTypedArray(), profile) }
                         val wanted = uids.toHashSet()
                         out[path] = messages.mapNotNull { m ->
                             val uid = runCatching { folder.getUID(m) }.getOrDefault(-1L)
@@ -1095,24 +1099,36 @@ class ImapClient {
 
     private fun findLeafPart(part: javax.mail.Part, wanted: Int): javax.mail.Part? {
         var cursor = 0
+        var guard = 0
         var found: javax.mail.Part? = null
 
-        fun walk(p: javax.mail.Part) {
-            if (found != null) return
+        // Mirrors MessageBodyParser.walk exactly (same depth/guard limits, same slot numbering,
+        // same recursion into message/rfc822) so a partIndex parsed on one side resolves to the
+        // same leaf on the other.
+        fun walk(p: javax.mail.Part, depth: Int) {
+            if (found != null || depth > 12 || guard++ > 400) return
             // Decide by header only — reading `content` on a leaf would stream the attachment.
             if (p.isMimeType("multipart/*")) {
                 val multipart = runCatching { p.content as? Multipart }.getOrNull()
                 if (multipart != null) {
-                    for (i in 0 until multipart.count) walk(multipart.getBodyPart(i))
+                    for (i in 0 until multipart.count) walk(multipart.getBodyPart(i), depth + 1)
                     return
                 }
+            }
+            if (p.isMimeType("message/rfc822")) {
+                val nested = runCatching { p.content as? javax.mail.Message }.getOrNull()
+                if (nested != null) {
+                    walk(nested, depth + 1)
+                    return
+                }
+                // Parser consumed a slot for the unreadable nested message and returned.
             }
             if (cursor == wanted) {
                 found = p
             }
             cursor++
         }
-        walk(part)
+        walk(part, 0)
         return found
     }
 

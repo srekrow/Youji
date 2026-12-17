@@ -343,6 +343,7 @@ class MailRepository(
     ) = engine.send(accountId, to, cc, bcc, subject, body, attachments)
 
     suspend fun updateSettings(block: suspend (SettingsStore) -> Unit) = block(settingsStore)
+    suspend fun currentSettings() = settingsStore.snapshot()
     suspend fun webdavPassword(): String? = secure.get(SecureStore.WEBDAV_PASSWORD)
     suspend fun setWebdavPassword(value: String?) = secure.put(SecureStore.WEBDAV_PASSWORD, value)
     suspend fun clearAttachmentCache() = engine.clearAttachmentCache()

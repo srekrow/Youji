@@ -25,14 +25,23 @@ android {
     val releaseKeystore = rootProject.file(
         (project.findProperty("MAILHUB_STORE_FILE") as String?) ?: "keystore/mailhub-release.jks"
     )
+    val releaseStorePassword = (project.findProperty("MAILHUB_STORE_PASSWORD") as String?).orEmpty()
+    val releaseKeyAlias = (project.findProperty("MAILHUB_KEY_ALIAS") as String?)
+        ?.takeIf { it.isNotBlank() } ?: "mailhub"
+    val releaseKeyPassword = (project.findProperty("MAILHUB_KEY_PASSWORD") as String?).orEmpty()
+    // This repository is public, so no credential defaults live here. Signing is attached only
+    // when the keystore exists AND the build machine supplies both passwords via
+    // ~/.gradle/gradle.properties, -P flags or CI secrets; otherwise release stays unsigned.
+    val signingReady = releaseKeystore.exists() &&
+        releaseStorePassword.isNotBlank() && releaseKeyPassword.isNotBlank()
 
     signingConfigs {
         create("release") {
-            if (releaseKeystore.exists()) {
+            if (signingReady) {
                 storeFile = releaseKeystore
-                storePassword = (project.findProperty("MAILHUB_STORE_PASSWORD") as String?) ?: "mailhub2026"
-                keyAlias = (project.findProperty("MAILHUB_KEY_ALIAS") as String?) ?: "mailhub"
-                keyPassword = (project.findProperty("MAILHUB_KEY_PASSWORD") as String?) ?: "mailhub2026"
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -47,7 +56,7 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (releaseKeystore.exists()) signingConfigs.getByName("release") else null
+            signingConfig = if (signingReady) signingConfigs.getByName("release") else null
         }
     }
 

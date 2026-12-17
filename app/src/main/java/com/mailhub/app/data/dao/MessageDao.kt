@@ -143,7 +143,8 @@ interface MessageDao {
         SELECT m.*, a.email AS accountEmail, a.displayName AS accountName,
                a.colorSeed AS accountColor, a.type AS accountType
         FROM messages m INNER JOIN accounts a ON a.id = m.accountId
-        WHERE (m.subject LIKE '%' || :query || '%'
+        WHERE a.isEnabled = 1
+          AND (m.subject LIKE '%' || :query || '%'
                OR m.fromAddress LIKE '%' || :query || '%'
                OR m.fromName LIKE '%' || :query || '%'
                OR m.snippet LIKE '%' || :query || '%')
@@ -204,14 +205,15 @@ interface MessageDao {
         uids: List<Long>
     ): List<BodySnapshot>
 
+    /** UIDs only — used to push "mark folder read" without loading every unread body. */
     @Query(
         """
-        SELECT m.* FROM messages m
-        WHERE m.accountId = :accountId AND m.folderPath = :folderPath AND m.isRead = 0
-        ORDER BY m.receivedAt DESC LIMIT :limit
+        SELECT uid FROM messages
+        WHERE accountId = :accountId AND folderPath = :folderPath AND isRead = 0
+        ORDER BY receivedAt DESC
         """
     )
-    suspend fun unreadInFolder(accountId: String, folderPath: String, limit: Int): List<MessageEntity>
+    suspend fun unreadUidsInFolder(accountId: String, folderPath: String): List<Long>
 
     @Query(
         """

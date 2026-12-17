@@ -92,7 +92,22 @@ class YoujiApp : Application() {
         DiagLog.init(cacheDir)
         container = AppContainer(this)
         AppGraph.install(container)
-        SyncScheduler.ensureScheduled(this)
+
+        // Apply the user's saved sync settings instead of a hardcoded 15-minute schedule: the
+        // old ensureScheduled() reset autoSync/interval/wifiOnly on every cold start.
+        appScope.launch {
+            val prefs = runCatching { container.settings.snapshot() }
+                .onFailure { DiagLog.w("App", "sync settings read failed, using defaults", it) }
+                .getOrDefault(com.mailhub.app.data.prefs.AppSettings())
+            runCatching {
+                SyncScheduler.schedule(
+                    context = this@YoujiApp,
+                    intervalMinutes = prefs.syncIntervalMinutes,
+                    wifiOnly = prefs.wifiOnly,
+                    enabled = prefs.autoSync
+                )
+            }.onFailure { DiagLog.w("App", "sync schedule init failed", it) }
+        }
 
         // Housekeeping on cold start: drop bodies nobody opened for N days, plus stale
         // attachment files. Cheap (two UPDATE/DELETE passes) and keeps the DB from growing

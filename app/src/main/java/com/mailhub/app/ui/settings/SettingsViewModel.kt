@@ -169,8 +169,10 @@ class SettingsViewModel(
         viewModelScope.launch { repo.updateSettings(block) }
     }
 
-    private fun reschedule() {
-        val current = settings.value
+    private suspend fun reschedule() {
+        // The StateFlow can still hold the pre-write value right after updateSettings() returns;
+        // read the persisted snapshot so a toggle takes effect immediately instead of one change late.
+        val current = runCatching { repo.currentSettings() }.getOrElse { settings.value }
         SyncScheduler.schedule(
             context = appContext,
             intervalMinutes = current.syncIntervalMinutes,

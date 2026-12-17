@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "mailhub_settings")
@@ -118,6 +119,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setLastBackupAt(value: Long) = put { it[K.lastBackupAt] = value }
     suspend fun setLastRestoreAt(value: Long) = put { it[K.lastRestoreAt] = value }
     suspend fun setOnboardingDone(value: Boolean) = put { it[K.onboardingDone] = value }
+
+    /** Reads the persisted values once; callers that reschedule work after a write need this. */
+    suspend fun snapshot(): AppSettings = settings.first()
 
     private suspend fun put(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit(block)

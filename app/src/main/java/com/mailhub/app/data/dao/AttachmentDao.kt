@@ -59,6 +59,9 @@ interface AttachmentDao {
     @Query("UPDATE attachments SET state = :state, localPath = :path WHERE id = :id")
     suspend fun updateCacheState(id: String, state: String, path: String?)
 
+    @Query("UPDATE attachments SET partIndex = :partIndex WHERE id = :id")
+    suspend fun updatePartIndex(id: String, partIndex: Int)
+
     @Query("DELETE FROM attachments WHERE messageId = :messageId")
     suspend fun deleteForMessage(messageId: String)
 

@@ -100,13 +100,14 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-# 3. Release 包：仅当 keystore 存在时才会签名（CI 由 Secrets 提供）
+# 3. Release 包：keystore 存在且两项签名口令都提供时才会签名（CI 由 Secrets 提供）
 ./gradlew :app:assembleRelease
 ```
 
 `local.properties`、`keystore/`、`dist/` 均已在 `.gitignore` 中排除。签名口令不入库：本机放在
 `~/.gradle/gradle.properties`，CI 放在仓库 Secrets（见 [docs/RELEASING.md](docs/RELEASING.md) 第 4 节）。
-`keystore/mailhub-release.jks` 不存在时，`assembleRelease` 产出的是**未签名** APK，不会构建失败。
+`keystore/mailhub-release.jks` 不存在，或 `MAILHUB_STORE_PASSWORD` / `MAILHUB_KEY_PASSWORD` 未提供时，
+`assembleRelease` 产出的是**未签名** APK，不会构建失败。
 
 ### 验证一次构建
 
@@ -147,9 +148,9 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/releas
 Youji/
 ├─ build.gradle.kts                 # 根构建脚本（AGP 8.5.2 / Kotlin 2.0.21 / KSP 2.0.21-1.0.28）
 ├─ settings.gradle.kts
-├─ gradle.properties                # JVM 参数 + release 签名参数（演示值，分发前替换）
+├─ gradle.properties                # JVM 参数（不含任何签名口令）
 ├─ local.properties                 # sdk.dir（本机路径，不入库）
-├─ keystore/                        # 演示签名库（不入库）
+├─ keystore/                        # 本地签名库（不入库，口令由本机 Gradle 属性提供）
 ├─ docs/                            # 本套维护文档
 └─ app/
    ├─ build.gradle.kts              # 版本号、依赖、签名、Compose、KSP(Room)
