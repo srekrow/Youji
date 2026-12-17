@@ -7,8 +7,8 @@
 `MAJOR.MINOR.PATCH`，与 `versionCode` 成对出现，两者都在 `app/build.gradle.kts`：
 
 ```kotlin
-versionCode = 12
-versionName = "1.8.0"
+versionCode = 13
+versionName = "1.8.1"
 ```
 
 | 位 | 何时递增 | 例子 |
@@ -18,7 +18,7 @@ versionName = "1.8.0"
 | `PATCH` | 只修缺陷、改文案、调样式，无新增能力也无行为变化 | 1.3.1、1.7.0 之前的样式修补 |
 
 **`versionCode` 规则**：每次对外发版 +1，单调递增，不与 `versionName` 做算术映射，不回退、不复用。
-当前序列：5 → 1.2.2，6 → 1.3.0，7 → 1.3.1，8 → 1.4.0，9 → 1.5.0，10 → 1.6.0，11 → 1.7.0，12 → 1.8.0。
+当前序列：5 → 1.2.2，6 → 1.3.0，7 → 1.3.1，8 → 1.4.0，9 → 1.5.0，10 → 1.6.0，11 → 1.7.0，12 → 1.8.0，13 → 1.8.1。
 
 `debug` 变体的 `versionName` 会自动带 `-debug` 后缀、`applicationId` 带 `.debug`，属于同版本的另一条安装线。
 

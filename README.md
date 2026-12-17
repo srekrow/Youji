@@ -6,7 +6,7 @@
 不依赖任何第三方邮件 SDK。所有邮件、联系人、分组先落在本机数据库，网络失败只降级为提示，不影响阅读。
 
 - 包名 / applicationId：`com.mailhub.app`（历史遗留命名，**不再变更**，以免升级时被系统当成另一个应用）
-- 仓库：`srekrow/Youji`（公开）　·　当前版本：**1.8.0**（versionCode 12）　·　最低系统：Android 8.0（API 26）
+- 仓库：`srekrow/Youji`（公开）　·　当前版本：**1.8.1**（versionCode 13）　·　最低系统：Android 8.0（API 26）
 - 目标系统：Android 14（API 34）　·　界面语言：简体中文
 - 编译与打包由 GitHub Actions 完成（`.github/workflows/android.yml`），本地只需装包验证
 
@@ -114,7 +114,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```bash
 $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/release/app-release.apk \
   | grep -E "^package|application-label:"
-# 期望：versionCode='12' versionName='1.8.0'，application-label:'邮集'
+# 期望：versionCode='13' versionName='1.8.1'，application-label:'邮集'
 ```
 
 更完整的验证方式（含装机手测清单）见 [docs/TESTING.md](docs/TESTING.md)。
@@ -125,8 +125,8 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/releas
 
 | 文件 | 说明 |
 |---|---|
-| `Youji-1.8.0-release.apk` | 已签名，可直接安装（versionCode 12 / 1.8.0） |
-| `Youji-1.8.0-debug.apk` | debug 签名，applicationId 带 `.debug` 后缀，可与 release 版共存 |
+| `Youji-1.8.1-release.apk` | 已签名，可直接安装（versionCode 13 / 1.8.1） |
+| `Youji-1.8.1-debug.apk` | debug 签名，applicationId 带 `.debug` 后缀，可与 release 版共存 |
 | `SHA256SUMS.txt` | 上述两个包的 SHA-256 |
 
 ### 持续集成
@@ -174,11 +174,11 @@ Youji/
 
 ## 五、版本与发布
 
-- 版本号 `MAJOR.MINOR.PATCH`，`versionCode` 每次发版单调 +1（当前 12）。规则与破坏性变更判定见
+- 版本号 `MAJOR.MINOR.PATCH`，`versionCode` 每次发版单调 +1（当前 13）。规则与破坏性变更判定见
   [docs/VERSIONING.md](docs/VERSIONING.md)。
 - 每个版本改了什么（含问题根因）见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 - 发布流程、标签规范、GitHub Release 步骤见 [docs/RELEASING.md](docs/RELEASING.md)。
-- 发版的编译与上传都由 Actions 完成：本地只需 `git tag v1.8.0 && git push origin v1.8.0`。
+- 发版的编译与上传由 Actions 完成；未配置签名 Secrets 时按 [docs/RELEASING.md](docs/RELEASING.md) 第 3 节在本机用旧 keystore 签名并创建 Release：本地只需推标签 `v1.8.1`，或走本机兜底流程。
 
 ---
 

@@ -5,6 +5,74 @@
 
 ---
 
+## 1.8.1 — 2026-12-17（versionCode 13）
+
+修复 1.8.0 代码审查发现的同步、草稿附件、批量操作、签名与正文渲染问题；无数据库结构变更，
+无备份格式变更，沿用同一签名证书（旧 keystore），可直接覆盖升级。
+
+### 修复
+
+| 级别 | 问题 | 处理 |
+|---|---|---|
+| 高 | 服务器重置 UIDVALIDITY 且新 UID 小于旧水位时，该文件夹增量同步永久停滞 | 全量轮次（含 UIDVALIDITY 变化 / 强制全量）水位从 0 起算，取本次实际读到的最大 UID；增量轮次仍从上次水位起算（`ImapClient.syncOne`） |
+| 高 | 「全部标为已读」先改本地再查未读，导致从不推送服务器；聚合 / 分组视图点击无反应 | 先取未读 UID 列表（`unreadUidsInFolder`，只读 uid 列），本地批量更新后再用 `setSeenMany` 分批推送；该菜单只在单邮箱视图显示（`MailEngine.markFolderRead`、`InboxScreen`） |
+| 高 | 冷启动把自动同步重置为每 15 分钟、不限网络并重新启用；设置页切换后仍按旧值调度 | 启动读取持久化设置后再调用 `SyncScheduler.schedule`；设置页写入后重新读取快照再调度（`YoujiApp`、`SettingsViewModel`、`SettingsStore`） |
+| 高 | 保存含附件草稿会删除新旧草稿共用的本地附件文件，紧接着发送失败 | 删除旧草稿时只删服务器副本与数据库行，不再删除本地文件（`deleteMessage` / `dropLocalCopy` 增加 `deleteFiles` 开关） |
+| 中 | 本地草稿附件的列表下标被当作 MIME `partIndex`，文件缺失后按错误 part 下载 | 本地草稿附件 `partIndex` 使用负占位值；首次回源下载时重新解析邮件，按文件名匹配真实叶子 part 并回写（`persistLocalDraft`、`downloadAttachment`） |
+| 中 | 正文缓存设为「不清理」仍会删除附件缓存 | `bodyCacheDays <= 0` 时跳过正文淘汰与附件清理（`sweepCache`） |
+| 中 | 搜索结果包含已停用账号的邮件 | 搜索查询补 `a.isEnabled = 1`（`MessageDao.search`） |
+| 中 | 公开仓库的构建脚本保留默认签名口令 | 移除硬编码默认口令；keystore 存在且 `MAILHUB_STORE_PASSWORD`、`MAILHUB_KEY_PASSWORD` 均非空时才挂载 release 签名，否则产出未签名 APK；CI `preflight` 同时检查 keystore 与两项口令 |
+| 中 | `message/rfc822` 内嵌邮件在附件解析与下载两处计数规则不一致 | `findLeafPart` 与 `MessageBodyParser.walk` 统一为相同递归、深度限制与槽位规则 |
+| 中 | 纯文本正文直接拼 HTML 未转义；阅读页点击链接会在 WebView 内替换邮件页面 | 正文与签名先转义再换行转 `<br/>`；WebView 设置 `WebViewClient`，`http/https/mailto/tel` 交给系统打开，其余拦截 |
+| 低 | `DiagLog` 共享 `SimpleDateFormat` 在锁外格式化，多线程写日志可能异常或时间错乱 | 时间格式化移入 `synchronized(lock)` 内 |
+| 低 | 路由参数被手工二次解码，文件夹名或主题含 `%` 时可能崩溃 | `Routes` 改用 `Uri.encode`，移除 NavHost 中的手工二次解码 |
+| 优化 | `refreshFlags` / `refreshFlagsMany` 按 UID 区间扫描；`setReadMany` 缺账号分支无错误信息 | 改为按 UID 集合查询；缺账号分支补 `firstError` |
+
+### 兼容性
+
+| 项 | 状态 |
+|---|---|
+| 数据库 | v4，**未变更**（无迁移） |
+| 备份格式 | schema 3，**未变更**（新旧备份互认） |
+| applicationId | `com.mailhub.app`，**未变更** |
+| 签名 | 沿用旧 keystore，证书 SHA-256 `5F:53:1B:…:09:63`，与 1.7.0 / 1.8.0 一致，可直接覆盖升级 |
+| 最低系统 | Android 8.0（API 26） |
+| 设置项 | 未新增、未改名；已保存的同步间隔 / 自动同步 / 仅 Wi‑Fi / 正文缓存设置升级后保持 |
+
+### 升级
+
+直接覆盖安装即可。若此前关闭了自动同步或调整过同步间隔，1.8.1 会按已保存的设置调度，
+不再在冷启动时恢复默认值。升级前仍建议在 设置 → 备份与恢复 做一次 WebDAV 备份。
+
+### 回滚
+
+如需回退到 1.8.0，可使用 `adb install -r -d` 保留数据降级（签名与应用相同）。
+数据库与备份格式本版未变，回滚不需要重建数据库；回滚前建议先做 WebDAV 备份。
+详见 [VERSIONING.md](VERSIONING.md) 第 5 节。
+
+### 验证
+
+```bash
+python3 scripts/verify_sync_queries.py
+$ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging dist/Youji-1.8.1-release.apk \
+  | grep -E "^package|application-label:|sdkVersion|targetSdkVersion"
+$ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs dist/Youji-1.8.1-release.apk
+(cd dist && sha256sum -c SHA256SUMS.txt)
+```
+
+结果：
+
+| 项 | 结果 |
+|---|---|
+| 编译 / 打包 | `compileDebugKotlin`、`compileReleaseKotlin`、`assembleDebug`、`assembleRelease` 全部 `BUILD SUCCESSFUL`（本地 Gradle 8.9，离线） |
+| APK 元数据 | `versionCode='13'`、`versionName='1.8.1'`、`application-label:'邮集'`、`sdkVersion:'26'`、`targetSdkVersion:'34'`；debug 包 `versionName='1.8.1-debug'` |
+| 签名 | `apksigner verify` 通过；证书 SHA-256 `5f531bf22c9cc9b52cc89f710203db34dc5a0e0e61b55558a2cc85b1e07d0963`，与 1.7.0 / 1.8.0 一致 |
+| 产物校验 | `verify_sync_queries.py` 退出码 0，id 集合一致；`sha256sum -c` 两个 APK 均 `OK`（校验值见 `dist/SHA256SUMS.txt`） |
+
+说明：本版未连接真机 / 模拟器，需按 [TESTING.md](TESTING.md) 7.3 节核对同步结果与界面回归。
+
+---
+
 ## 1.8.0 — 2026-12-08（versionCode 12）
 
 同步链路提速、编译迁到 GitHub Actions、仓库转为公开。**同步结果不变**：消息集合、已读/星标状态、

@@ -30,12 +30,12 @@ $ANDROID_HOME/build-tools/34.0.0/aapt2 dump badging app/build/outputs/apk/releas
   | grep -E "^package|application-label:|sdkVersion|targetSdkVersion"
 ```
 
-期望值（1.8.0）：
+期望值（1.8.1）：
 
 | 项 | 期望 |
 |---|---|
-| `versionCode` | `12` |
-| `versionName` | `1.8.0` |
+| `versionCode` | `13` |
+| `versionName` | `1.8.1` |
 | `application-label` | `邮集` |
 | `sdkVersion` | `26` |
 | `targetSdkVersion` | `34` |

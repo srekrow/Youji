@@ -91,8 +91,8 @@ android {
         applicationId = "com.mailhub.app"   // 冻结，不得修改
         minSdk = 26                          // Android 8.0
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.8.0"
+        versionCode = 13
+        versionName = "1.8.1"
         resourceConfigurations += listOf("zh", "en")
     }
     buildTypes {
